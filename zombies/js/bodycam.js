@@ -1,0 +1,135 @@
+// Bodycam look: the scene renders to a low-res HDR target, then one fullscreen
+// pass applies lens distortion, chromatic aberration, exposure, grain,
+// compression blocking, signal glitches and vignette.
+import * as THREE from 'three';
+
+const INTERNAL_HEIGHT = 600;
+
+const FRAG = /* glsl */ `
+precision highp float;
+varying vec2 vUv;
+uniform sampler2D tScene;
+uniform vec2 uRes;
+uniform float uTime, uExposure, uFlash, uGlitch, uAspect, uNoise;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+vec2 lens(vec2 uv, float k) {
+  vec2 c = uv - 0.5;
+  c.x *= uAspect;
+  float r2 = dot(c, c);
+  float f = 1.0 + k * r2 + k * 0.6 * r2 * r2;
+  float rm = 0.25 * (uAspect * uAspect + 1.0);
+  c *= f / (1.0 + k * rm * 0.9);
+  c.x /= uAspect;
+  return c + 0.5;
+}
+
+void main() {
+  vec2 uv = vUv;
+
+  // horizontal row tearing when the signal is disturbed
+  float row = floor(uv.y * uRes.y / 5.0);
+  float tear = step(1.0 - uGlitch * 0.55, hash(vec2(row, floor(uTime * 30.0))));
+  uv.x += tear * (hash(vec2(row, uTime)) - 0.5) * 0.14 * uGlitch;
+
+  // occasional macroblock slip, like a starved video encoder
+  vec2 blk = floor(uv * uRes / 8.0);
+  float bj = hash(blk + floor(uTime * 12.0));
+  uv += step(0.992 - uGlitch * 0.25, bj) * (vec2(hash(blk), hash(blk + 7.0)) - 0.5) * 0.012;
+
+  float k = 0.42;
+  vec2 lr = lens(uv, k * 1.04), lg = lens(uv, k), lb = lens(uv, k * 0.96);
+  vec3 col = vec3(texture2D(tScene, lr).r, texture2D(tScene, lg).g, texture2D(tScene, lb).b);
+  float inside = step(0.0, lg.x) * step(lg.x, 1.0) * step(0.0, lg.y) * step(lg.y, 1.0);
+
+  col *= uExposure * (1.0 + uFlash * 5.0);
+  col = col / (1.0 + col);                       // highlights roll off and clip
+  col = mix(col, vec3(1.0), uFlash * 0.25);
+
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
+  col = mix(vec3(lum), col, 0.72) * vec3(0.95, 1.02, 1.0);
+
+  // sensor gain noise, heavier in the dark
+  col += 0.004;
+
+  vec2 c = vUv - 0.5;
+  float v = smoothstep(0.78, 0.22, length(c * vec2(1.0, 0.92)));
+  col *= mix(0.12, 1.0, v) * inside;
+
+  col = pow(max(col, 0.0), vec3(1.0 / 2.2));
+  float n = hash(floor(vUv * uRes) + fract(uTime) * 91.7) - 0.5;
+  col += n * uNoise * (0.45 + (1.0 - lum) * 0.55) * inside;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+export class Bodycam {
+  constructor(renderer) {
+    this.renderer = renderer;
+    this.target = new THREE.WebGLRenderTarget(4, 4, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+    });
+    this.uniforms = {
+      tScene: { value: this.target.texture },
+      uRes: { value: new THREE.Vector2() },
+      uTime: { value: 0 },
+      uExposure: { value: 1 },
+      uFlash: { value: 0 },
+      uGlitch: { value: 0 },
+      uAspect: { value: 1 },
+      uNoise: { value: 0.08 },
+    };
+    this.quadScene = new THREE.Scene();
+    this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.quadScene.add(new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: FRAG,
+        depthTest: false,
+        depthWrite: false,
+      }),
+    ));
+    this.exposure = 1;
+    this.exposureTarget = 1;
+    this.flash = 0;
+    this.glitch = 0;
+  }
+
+  resize(w, h) {
+    const aspect = w / h;
+    const ih = Math.min(INTERNAL_HEIGHT, h);
+    const iw = Math.round(ih * aspect);
+    this.target.setSize(iw, ih);
+    this.uniforms.uRes.value.set(iw, ih);
+    this.uniforms.uAspect.value = aspect;
+  }
+
+  // The sensor adapts slowly, so stepping from dark to a lit wall blows out for a moment.
+  update(dt, time) {
+    this.exposure += (this.exposureTarget - this.exposure) * (1 - Math.exp(-dt * 1.6));
+    this.flash *= Math.exp(-dt * 16);
+    this.glitch *= Math.exp(-dt * 3.5);
+    const u = this.uniforms;
+    u.uTime.value = time;
+    u.uExposure.value = this.exposure;
+    u.uFlash.value = this.flash;
+    u.uGlitch.value = this.glitch;
+    u.uNoise.value = 0.035 + this.exposure * 0.022;
+  }
+
+  render(scene, camera) {
+    const r = this.renderer;
+    r.setRenderTarget(this.target);
+    r.render(scene, camera);
+    r.setRenderTarget(null);
+    r.render(this.quadScene, this.quadCam);
+  }
+}

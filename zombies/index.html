@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UNIT 7 — Recovered Footage</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="hud-tr">
+    <div><span id="rec">●</span> REC</div>
+    <div id="stamp">2026-12-20 02:14:07</div>
+    <div>CAM 07 · UNIT 7</div>
+  </div>
+  <div class="hud-bl" id="hint">WASD move · SHIFT run · MOUSE aim · CLICK fire · R reload · F light</div>
+</div>
+
+<div id="start">
+  <div class="panel">
+    <div class="tag">EVIDENCE FILE 07-1220 · BODY CAMERA</div>
+    <h1>UNIT 7</h1>
+    <h2>RECOVERED FOOTAGE</h2>
+    <p class="warn">Contains graphic violence and flashing light.</p>
+    <button id="play">▶ BEGIN PLAYBACK</button>
+    <p class="keys">WASD move · SHIFT run · MOUSE aim · CLICK fire · R reload · F weapon light</p>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
