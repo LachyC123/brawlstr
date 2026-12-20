@@ -12,6 +12,8 @@ const LIGHT = 120;
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const tmpC = new THREE.Vector3();
+const tmpD = new THREE.Vector3();
+const tmpE = new THREE.Vector3();
 
 export class Player {
   constructor(game) {
@@ -118,6 +120,18 @@ export class Player {
     this.ammoFlash = 2.5;
   }
 
+  // Workbench upgrade for the weapon in hand.
+  upgrade() {
+    const slot = this.slot, d = slot.def;
+    slot.def = {
+      ...d, up: true, name: `Modified ${d.name.toLowerCase()}`, damage: d.damage * 2, carve: d.carve * 1.2,
+      mag: Math.ceil(d.mag * 1.5), reserve: Math.ceil(d.reserve * 1.5), gib: Math.max(d.gib, 0.35),
+    };
+    slot.ammo = slot.def.mag;
+    slot.reserve = slot.def.reserve;
+    this.ammoFlash = 3;
+  }
+
   refill() {
     for (const s of this.slots) { s.ammo = s.def.mag; s.reserve = s.def.reserve; }
     this.ammoFlash = 2.5;
@@ -154,8 +168,9 @@ export class Player {
 
     // aim
     const m = input.consumeMouse();
-    this.aimYaw -= m.x * 0.0021;
-    this.aimPitch = Math.max(-1.25, Math.min(1.25, this.aimPitch - m.y * 0.0021));
+    const sens = 0.0021 * (game.settings?.sens ?? 1);
+    this.aimYaw -= m.x * sens;
+    this.aimPitch = Math.max(-1.25, Math.min(1.25, this.aimPitch - m.y * sens));
     const follow = 1 - Math.exp(-dt * 8);
     this.camYaw += (this.aimYaw - this.camYaw) * follow;
     this.camPitch += (this.aimPitch - this.camPitch) * follow;
@@ -301,6 +316,8 @@ export class Player {
     this.aimPitch += def.kick * 0.12;
     this.aimYaw += (Math.random() - 0.5) * def.kick * 0.12;
     this.muzzle.intensity = 60;
+    this.muzzle.color.setHex(def.up ? 0x9ac8ff : 0xffb060);
+    this.flashMesh.material.color.setHex(def.up ? 0xbfe0ff : 0xffd28a);
     this.flashMesh.rotation.z = Math.random() * 3;
     game.bodycam.flash = Math.min(1.2, 0.5 + def.kick * 2);
     game.bodycam.glitch = Math.max(game.bodycam.glitch, 0.12 + def.kick * 0.6);
@@ -309,6 +326,10 @@ export class Player {
     this.camera.updateMatrixWorld(true);
     const origin = this.mount.localToWorld(tmpA.copy(slot.model.userData.muzzle));
     const base = this.mount.getWorldDirection(tmpB).negate();
+    // spent brass kicks out to the right
+    const right = tmpD.set(1, 0.6, 0).transformDirection(this.camera.matrixWorld);
+    game.fx.burst(tmpE.copy(origin).addScaledVector(base, -0.12), right, 0xb08a30, 1, 2.2, 0.02);
+    game.audio.casing();
     for (let i = 0; i < def.pellets; i++) {
       tmpC.set(base.x + (Math.random() - 0.5) * 2 * def.spread, base.y + (Math.random() - 0.5) * 2 * def.spread, base.z + (Math.random() - 0.5) * 2 * def.spread).normalize();
       game.shoot(origin, tmpC, def);

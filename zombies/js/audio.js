@@ -12,7 +12,7 @@ export class GameAudio {
     if (!Ctx) return;
     const ctx = this.ctx = new Ctx();
     this.master = ctx.createGain();
-    this.master.gain.value = 0.8;
+    this.master.gain.value = this.volume ?? 0.8;
     this.master.connect(ctx.destination);
 
     const len = ctx.sampleRate * 2;
@@ -38,7 +38,70 @@ export class GameAudio {
     src.connect(lp).connect(gain).connect(this.master);
     src.start();
     lfo.start();
+
+    // rain: bright hiss outdoors, a dull drumming on the roof indoors
+    const rain = ctx.createBufferSource();
+    rain.buffer = this.noise;
+    rain.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 900;
+    this.rainLp = ctx.createBiquadFilter();
+    this.rainLp.type = 'lowpass';
+    this.rainLp.frequency.value = 7000;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0.1;
+    rain.connect(hp).connect(this.rainLp).connect(this.rainGain).connect(this.master);
+    rain.start();
   }
+
+  setVolume(v) {
+    this.volume = v;
+    if (this.master) this.master.gain.value = v;
+  }
+
+  setIndoors(inside) {
+    if (!this.ctx || this.indoors === inside) return;
+    this.indoors = inside;
+    const t = this.ctx.currentTime;
+    this.rainLp.frequency.setTargetAtTime(inside ? 1500 : 7000, t, 0.4);
+    this.rainGain.gain.setTargetAtTime(inside ? 0.05 : 0.11, t, 0.4);
+  }
+
+  thunder(delay, close) {
+    this.burst(3.5, 160, 'lowpass', close ? 1.6 : 0.8, 1, null, delay);
+    this.burst(0.5, 900, 'lowpass', close ? 0.9 : 0.3, 1, null, delay);
+    this.tone(55, 28, 2.6, close ? 0.9 : 0.5, 'sine', null, delay);
+  }
+
+  // Something settling, or moving, elsewhere in the house.
+  creak(pos) {
+    if (Math.random() < 0.5) {
+      this.tone(180 + Math.random() * 120, 120 + Math.random() * 60, 0.5 + Math.random() * 0.5, 0.25, 'sawtooth', pos);
+    } else {
+      for (let i = 0; i < 2 + (Math.random() * 3 | 0); i++) {
+        this.tone(95, 55, 0.09, 0.8, 'sine', pos, i * 0.28);
+        this.burst(0.06, 500, 'lowpass', 0.5, 1, pos, i * 0.28);
+      }
+    }
+  }
+
+  screech(pos, dist) {
+    if (!this.ctx || dist > 36) return;
+    const d = 0.35 + Math.random() * 0.4;
+    this.tone(900 + Math.random() * 500, 1800 + Math.random() * 700, d, 0.35, 'sawtooth', pos);
+    this.tone(1300, 700, d, 0.2, 'square', pos);
+    this.burst(d, 2600, 'bandpass', 0.35, 2, pos);
+  }
+
+  radio() {
+    this.burst(0.12, 2200, 'bandpass', 0.35, 1.5);
+    this.tone(1250, 1250, 0.08, 0.1, 'square', null, 0.1);
+  }
+
+  powerup() { for (let i = 0; i < 4; i++) this.tone(330 * (1 + i * 0.25), 330 * (1 + i * 0.25), 0.3, 0.14, 'triangle', null, i * 0.07); }
+  casing() { this.burst(0.03, 5200, 'bandpass', 0.12, 9, null, 0.35 + Math.random() * 0.15); }
+  upgrade() { this.burst(1.2, 1800, 'bandpass', 0.5, 2); this.tone(110, 440, 1.2, 0.3, 'sawtooth'); this.tone(880, 880, 0.5, 0.15, 'triangle', null, 1.2); }
 
   suspend() { this.ctx?.suspend?.(); }
 
@@ -140,10 +203,10 @@ export class GameAudio {
   }
 
   // A low, wavering moan from somewhere out in the dark.
-  groan(pos, dist) {
+  groan(pos, dist, deep = false) {
     if (!this.ctx || dist > 32) return;
-    const ctx = this.ctx, t = ctx.currentTime, dur = 0.7 + Math.random() * 1.1;
-    const base = 62 + Math.random() * 55;
+    const ctx = this.ctx, t = ctx.currentTime, dur = (0.7 + Math.random() * 1.1) * (deep ? 1.5 : 1);
+    const base = (62 + Math.random() * 55) * (deep ? 0.55 : 1);
     const out = this.out(pos);
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';

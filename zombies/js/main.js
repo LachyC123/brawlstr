@@ -20,8 +20,27 @@ const bodycam = new Bodycam(renderer);
 const audio = new GameAudio();
 const input = new Input(canvas);
 
+// settings and best round persist between tapes
+const saved = (() => { try { return JSON.parse(localStorage.getItem('unit7') || '{}'); } catch { return {}; } })();
+const settings = { sens: saved.sens ?? 1, volume: saved.volume ?? 0.8 };
+let best = saved.best ?? 0;
+const save = () => { try { localStorage.setItem('unit7', JSON.stringify({ ...settings, best })); } catch { /* private mode */ } };
+audio.setVolume(settings.volume);
+for (const key of ['sens', 'volume']) {
+  const el = $(key);
+  el.value = settings[key];
+  el.addEventListener('input', () => {
+    settings[key] = Number(el.value);
+    if (key === 'volume') audio.setVolume(settings.volume);
+    save();
+  });
+}
+const showBest = () => { $('best').textContent = best ? `Longest tape on file: round ${best}` : ''; };
+showBest();
+
 // The overlay is the camera's own display plus the few things a player must know.
 let msgTimer = 0;
+let subTimer = 0;
 const hud = {
   points(total, delta) {
     $('points').textContent = String(total).padStart(5, '0');
@@ -35,6 +54,8 @@ const hud = {
   },
   round(n) { $('round').textContent = `ROUND ${String(n).padStart(2, '0')}`; },
   message(text, seconds) { $('msg').textContent = text; $('msg').style.opacity = 1; msgTimer = seconds; },
+  sub(text, seconds) { $('sub').textContent = text; $('sub').style.opacity = 1; subTimer = seconds; },
+  buffs(text) { if ($('buffs').textContent !== text) $('buffs').textContent = text; },
   prompt(text) { if ($('prompt').textContent !== text) $('prompt').textContent = text; },
   ammo(slot, reloading) {
     const text = !slot ? '' : reloading ? `${slot.def.name.toUpperCase()}  RELOADING` : `${slot.def.name.toUpperCase()}  ${slot.ammo} / ${slot.reserve}`;
@@ -44,13 +65,15 @@ const hud = {
     $('perks').innerHTML = list.map((p) => `<span style="background:#${p.color.toString(16).padStart(6, '0')}">${p.name[0]}</span>`).join('');
   },
   end(s) {
-    $('end-stats').textContent = `Survived to round ${s.round} · ${s.kills} put down · ${s.headshots} headshots`;
+    const record = s.round > best;
+    if (record) { best = s.round; save(); }
+    $('end-stats').textContent = `Survived to round ${s.round} · ${s.kills} put down · ${s.headshots} headshots` + (record ? ' · longest tape on file' : '');
     $('end').classList.remove('hidden');
     document.exitPointerLock?.();
   },
 };
 
-const game = new Game({ scene, camera, bodycam, input, audio, hud });
+const game = new Game({ scene, camera, bodycam, input, audio, hud, settings });
 
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -106,6 +129,7 @@ function frame(now) {
     audio.setListener(camera);
     updateStamp(tapeTime);
     if (msgTimer > 0) { msgTimer -= dt; if (msgTimer <= 0) $('msg').style.opacity = 0; }
+    if (subTimer > 0) { subTimer -= dt; if (subTimer <= 0) $('sub').style.opacity = 0; }
   }
   bodycam.update(dt, now / 1000);
   bodycam.render(scene, camera);

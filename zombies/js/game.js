@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { World } from './world.js';
 import { Nav } from './nav.js';
 import { Fx } from './fx.js';
+import { Weather } from './weather.js';
 import { Player } from './player.js';
 import { Zombie } from './zombie.js';
 import { WEAPONS, KNIFE, CRATE_POOL, worldModel } from './weapons.js';
@@ -31,16 +32,32 @@ const CRATE_SPOTS = [
   { x: 14, z: -10.0, rot: 0 },
 ];
 
+const DROPS = {
+  ammo: { color: 0x4fb060, text: 'AMMUNITION RESUPPLY', weight: 3 },
+  insta: { color: 0xc03a2a, text: 'ONE-SHOT KILLS', weight: 2 },
+  double: { color: 0xc9b040, text: 'DOUBLE POINTS', weight: 2 },
+  boards: { color: 0x9a6a3a, text: 'BARRICADES REBUILT', weight: 2 },
+  purge: { color: 0xc8d0d8, text: 'PURGE', weight: 1 },
+};
+
+const INTRO = [
+  [1.2, 'DISPATCH: Unit 7, welfare check at Harrow Farm, County Road 9. Caller reported screaming.'],
+  [6, 'UNIT 7: On scene. Windows are boarded from the inside. Nobody is answering.'],
+  [10.5, "DISPATCH: Unit 7, be advised, we're getting more calls from your ar—"],
+  [13.5, '[ SIGNAL LOST ]'],
+];
+
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
 
 export class Game {
-  constructor({ scene, camera, bodycam, input, audio, hud }) {
-    Object.assign(this, { scene, camera, bodycam, input, audio, hud });
+  constructor({ scene, camera, bodycam, input, audio, hud, settings }) {
+    Object.assign(this, { scene, camera, bodycam, input, audio, hud, settings });
     this.world = new World(scene);
     this.nav = new Nav(this.world);
     this.fx = new Fx(scene, this.world);
+    this.weather = new Weather(scene, audio, bodycam);
     this.player = new Player(this);
 
     this.zombies = [];
@@ -49,7 +66,16 @@ export class Game {
     this.raycaster = new THREE.Raycaster();
     this.round = 0;
     this.phase = 'break';
-    this.timer = 5;
+    this.timer = 15;
+    this.time = 0;
+    this.subs = INTRO.map(([at, text]) => ({ at, text }));
+    this.said = new Set();
+    this.special = false;
+    this.fogTarget = 0.045;
+    this.buffs = { insta: 0, double: 0 };
+    this.drops = [];
+    this.dropsThisRound = 0;
+    this.ambient = 20;
     this.toSpawn = 0;
     this.spawnTimer = 0;
     this.points = 500;
@@ -59,7 +85,6 @@ export class Game {
     this.repairPts = 0;
     this.over = false;
     this.overT = 0;
-    this.drop = null;
     this.interactables = [];
     this.holdT = 0;
 
@@ -69,6 +94,8 @@ export class Game {
     this.setupPower();
     this.setupPerks();
     this.setupCrate();
+    this.setupBench();
+    this.dressScene();
     this.nav.rebuild();
     this.nav.compute(this.player.pos.x, this.player.pos.z);
     hud.points(this.points);
@@ -76,7 +103,17 @@ export class Game {
 
   // ---- economy ---------------------------------------------------------
 
-  earn(n) { this.points += n; this.hud.points(this.points, n); }
+  earn(n) {
+    if (this.buffs.double > 0) n *= 2;
+    this.points += n;
+    this.hud.points(this.points, n);
+  }
+
+  // Queue a line of radio traffic; each distinct `key` is only ever said once.
+  say(text, key = null, delay = 0) {
+    if (key) { if (this.said.has(key)) return; this.said.add(key); }
+    this.subs.push({ at: this.time + delay, text });
+  }
 
   spend(cost) {
     if (this.points < cost) {
@@ -141,29 +178,30 @@ export class Game {
       if (g.axis === 'x') mesh.rotation.y = Math.PI / 2;
       mesh.position.addScaledVector(g.axis === 'z' ? tmpA.set(0, 0, 1) : tmpA.set(1, 0, 0), (def.grip[1] - def.size[2] / 2) * 0.01);
       this.scene.add(mesh);
-      const pos = new THREE.Vector3(g.x, 1.3, g.z);
+      const pos = g.axis === 'z' ? new THREE.Vector3(g.x - 0.55, 1.3, g.z) : new THREE.Vector3(g.x, 1.3, g.z + 0.55);
       this.interactables.push({
-        pos, r: 1.5,
+        pos, r: 1.3, los: true,
         prompt: () => (this.player.has(g.id) ? `Ammunition for the ${def.name.toLowerCase()} — ${g.cost / 2}` : `Take the ${def.name.toLowerCase()} — ${g.cost}`),
         use: () => {
           const owned = this.player.slots.find((s) => s.def.id === g.id);
           if (!this.spend(owned ? g.cost / 2 : g.cost)) return;
-          if (owned) { owned.ammo = def.mag; owned.reserve = def.reserve; this.player.ammoFlash = 2.5; } else this.player.give(g.id);
+          if (owned) { owned.ammo = owned.def.mag; owned.reserve = owned.def.reserve; this.player.ammoFlash = 2.5; } else this.player.give(g.id);
         },
       });
     }
   }
 
   setupPower() {
-    const pos = new THREE.Vector3(5, 0.8, -0.5);
-    this.world.voxel(props.generator(), pos.x, 0, pos.z, 2);
+    this.world.voxel(props.generator(), 5, 0, -0.5, 2);
+    const pos = new THREE.Vector3(5, 0.8, -1.25);
     this.interactables.push({
-      pos, r: 1.6,
+      pos, r: 1.3, los: true,
       prompt: () => (this.world.power ? null : 'Start the generator'),
       use: () => {
         this.world.setPower(true);
         this.audio.power(pos);
         this.hud.message('POWER RESTORED', 2.5);
+        this.say('UNIT 7: Generator is running. Lights are back.', 'power', 1.5);
         this.bodycam.glitch = 1;
       },
     });
@@ -176,9 +214,9 @@ export class Game {
       lamp.position.set(p.x, 1.93, p.z);
       this.scene.add(lamp);
       p.lamp = lamp;
-      const pos = new THREE.Vector3(p.x, 1.2, p.z);
+      const pos = new THREE.Vector3(p.x + Math.sin(p.rot * Math.PI / 2) * 0.7, 1.2, p.z + Math.cos(p.rot * Math.PI / 2) * 0.7);
       this.interactables.push({
-        pos, r: 1.5,
+        pos, r: 1.3, los: true,
         prompt: () => {
           if (this.player.perks.has(p.id)) return null;
           if (!this.world.power) return `${p.name} injector — no power`;
@@ -199,6 +237,40 @@ export class Game {
     }
   }
 
+  setupBench() {
+    this.world.voxel(props.workbench(), 1, 0, -4.45, 0);
+    const pos = new THREE.Vector3(1, 0.9, -3.7);
+    this.interactables.push({
+      pos, r: 1.3, los: true,
+      prompt: () => {
+        const def = this.player.weapon;
+        if (def.up) return null;
+        if (!this.world.power) return 'Workbench — no power';
+        return `Modify the ${def.name.toLowerCase()} at the workbench — 5000`;
+      },
+      use: () => {
+        if (!this.world.power) { this.audio.deny(); return; }
+        if (!this.spend(5000)) return;
+        this.player.upgrade();
+        this.audio.upgrade();
+        this.hud.message('WEAPON MODIFIED', 2);
+        this.bodycam.glitch = 0.8;
+      },
+    });
+  }
+
+  // Signs that things went wrong here before the camera arrived.
+  dressScene() {
+    const fx = this.fx, up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < 9; i++) fx.decal(new THREE.Vector3(1 + Math.sin(i * 1.7) * 0.3, 0, 1.5 - i * 0.7), up, 0.35 + (i % 3) * 0.15);
+    fx.decal(new THREE.Vector3(1, 0, -4.4), up, 1.1);
+    fx.decal(new THREE.Vector3(1, 1.1, -4.88), new THREE.Vector3(0, 0, 1), 0.5);
+    fx.decal(new THREE.Vector3(1.35, 0.9, -4.88), new THREE.Vector3(0, 0, 1), 0.25);
+    fx.decal(new THREE.Vector3(-4.2, 0, -3.2), up, 1.4);
+    fx.decal(new THREE.Vector3(4.4, 0.56, 1.9), up, 0.7);
+    fx.decal(new THREE.Vector3(-6.88, 1.3, 3.4), new THREE.Vector3(1, 0, 0), 0.4);
+  }
+
   setupCrate() {
     const grid = props.weaponCrate();
     const crate = this.crate = { spot: 0, state: 'idle', t: 0, uses: 0, limit: 4 + (Math.random() * 3 | 0), show: null, pick: null, flip: 0 };
@@ -211,9 +283,9 @@ export class Game {
       strip.position.set(s.x, 0.57, s.z);
       this.scene.add(strip);
       crate.strips.push(strip);
-      const pos = new THREE.Vector3(s.x, 0.6, s.z);
+      const pos = new THREE.Vector3(s.x + Math.sin(s.rot * Math.PI / 2) * 0.85, 0.6, s.z + Math.cos(s.rot * Math.PI / 2) * 0.85);
       this.interactables.push({
-        pos, r: 1.7,
+        pos, r: 1.4, los: true,
         prompt: () => {
           if (crate.spot !== i) return 'Evidence locker — sealed';
           if (crate.state === 'idle') return `Open the evidence locker — ${CRATE_COST}`;
@@ -297,12 +369,22 @@ export class Game {
     }
   }
 
+  // True if nothing solid lies on the straight line between two floor points.
+  clear(a, b) {
+    for (let i = 1; i <= 6; i++) {
+      const k = i / 7;
+      if (this.world.solidAt(a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k)) return false;
+    }
+    return true;
+  }
+
   updateInteract(dt) {
     const p = this.player.pos;
     let best = null, bestD = 1e9, text = null;
     for (const it of this.interactables) {
       const d = Math.hypot(it.pos.x - p.x, it.pos.z - p.z);
       if (d > it.r || d >= bestD) continue;
+      if (it.los && !this.clear(p, it.pos)) continue;
       const pr = it.prompt();
       if (!pr) continue;
       best = it; bestD = d; text = pr;
@@ -333,6 +415,11 @@ export class Game {
     if (res.killed && res.head) this.headshots++;
   }
 
+  damageScale() {
+    if (this.buffs.insta > 0) return 1e6;
+    return this.player.perks.has('hollowpoint') ? 1.35 : 1;
+  }
+
   shoot(origin, dir, def) {
     const rc = this.raycaster;
     rc.set(origin, dir);
@@ -341,7 +428,7 @@ export class Game {
     const wh = rc.intersectObjects(this.world.meshes, false)[0];
     if (zh && (!wh || zh.distance < wh.distance)) {
       const part = zh.object.userData.part, z = part.zombie, wasDead = z.dead;
-      const res = z.hit(part, zh.point, dir, def, this.player.perks.has('hollowpoint') ? 1.35 : 1);
+      const res = z.hit(part, zh.point, dir, def, this.damageScale());
       this.award(res, wasDead);
       this.targetsDirty = true;
       // spray the wall or floor behind the target
@@ -364,6 +451,7 @@ export class Game {
         const col = wh.object.geometry.attributes.color, i = wh.face.a;
         chip = new THREE.Color(col.getX(i), col.getY(i), col.getZ(i)).getHex();
       }
+      if (!wh.object.userData.dynamic) this.fx.decal(wh.point, n, 0.05 + Math.random() * 0.05, 0x060606);
       this.fx.burst(wh.point.addScaledVector(n, 0.02), n, chip, 9, 2.6, 0.035);
     }
   }
@@ -375,7 +463,7 @@ export class Game {
     const zh = rc.intersectObjects(this.targets(), false)[0];
     if (!zh) return;
     const part = zh.object.userData.part, z = part.zombie, wasDead = z.dead;
-    this.award(z.hit(part, zh.point, dir, KNIFE), wasDead);
+    this.award(z.hit(part, zh.point, dir, KNIFE, this.damageScale()), wasDead);
     this.targetsDirty = true;
     this.audio.gore(z.pos);
   }
@@ -383,31 +471,54 @@ export class Game {
   onZombieDown(z) {
     this.kills++;
     this.targetsDirty = true;
-    if (!this.drop && Math.random() < 0.045) this.spawnDrop(z.pos);
+    this.say('UNIT 7: Shots fired, shots fired! It is still moving!', 'first', 0.4);
+    if (this.drops.length < 2 && this.dropsThisRound < 3 && Math.random() < 0.04) this.spawnDrop(z.pos);
+    this.lastDown = z.pos.clone();
   }
 
-  spawnDrop(pos) {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.22, 0.22), new THREE.MeshBasicMaterial({ color: 0x4fb060 }));
+  spawnDrop(pos, type = null) {
+    if (!type) {
+      let roll = Math.random() * Object.values(DROPS).reduce((a, d) => a + d.weight, 0);
+      for (const [id, d] of Object.entries(DROPS)) { roll -= d.weight; if (roll <= 0) { type = id; break; } }
+    }
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.22, 0.22), new THREE.MeshBasicMaterial({ color: DROPS[type].color }));
     mesh.position.set(pos.x, 0.5, pos.z);
     this.scene.add(mesh);
-    this.drop = { mesh, t: 0 };
+    this.drops.push({ mesh, t: 0, type });
+    this.dropsThisRound++;
   }
 
-  updateDrop(dt) {
-    const d = this.drop;
-    if (!d) return;
-    d.t += dt;
-    d.mesh.rotation.y += dt * 2;
-    d.mesh.position.y = 0.5 + Math.sin(d.t * 3) * 0.08;
-    d.mesh.visible = d.t < 20 || Math.sin(d.t * 18) > 0;
-    const p = this.player.pos;
-    const near = Math.hypot(d.mesh.position.x - p.x, d.mesh.position.z - p.z) < 1;
-    if (near) {
-      this.player.refill();
-      this.hud.message('AMMUNITION RESUPPLY', 2);
-      this.audio.buy();
+  collect(type) {
+    this.hud.message(DROPS[type].text, 2.2);
+    this.audio.powerup();
+    if (type === 'ammo') this.player.refill();
+    else if (type === 'insta') this.buffs.insta = 20;
+    else if (type === 'double') this.buffs.double = 25;
+    else if (type === 'boards') for (const w of this.world.windows) this.world.setPlanks(w, w.max);
+    else if (type === 'purge') {
+      for (const z of [...this.zombies]) {
+        if (z.dead) continue;
+        tmpB.set(Math.random() - 0.5, 0.5, Math.random() - 0.5);
+        z.sever(z.head, tmpB);
+        z.die(tmpB, null);
+      }
+      this.earn(400);
+      this.bodycam.flash = 1.2;
     }
-    if (near || d.t > 26) { this.scene.remove(d.mesh); this.drop = null; }
+  }
+
+  updateDrops(dt) {
+    const p = this.player.pos;
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      d.t += dt;
+      d.mesh.rotation.y += dt * 2;
+      d.mesh.position.y = 0.5 + Math.sin(d.t * 3) * 0.08;
+      d.mesh.visible = d.t < 20 || Math.sin(d.t * 18) > 0;
+      const near = Math.hypot(d.mesh.position.x - p.x, d.mesh.position.z - p.z) < 1;
+      if (near && !this.over) this.collect(d.type);
+      if (near || d.t > 26) { this.scene.remove(d.mesh); this.drops.splice(i, 1); }
+    }
   }
 
   onPlayerDeath() {
@@ -422,21 +533,32 @@ export class Game {
     this.round++;
     this.phase = 'fight';
     this.repairPts = 0;
+    this.dropsThisRound = 0;
     const r = this.round;
-    this.toSpawn = Math.round(4 + r * 2.4 + r * r * 0.15);
+    // every fifth round belongs to the stalkers
+    this.special = r % 5 === 0;
+    this.toSpawn = this.special ? 8 + r : Math.round(4 + r * 2.4 + r * r * 0.15);
     this.spawnTimer = 1.5;
+    this.fogTarget = this.special ? 0.085 : 0.045;
     this.hud.round(r);
-    this.hud.message(`ROUND ${r}`, 3);
+    this.hud.message(this.special ? 'SOMETHING ELSE IS OUT THERE' : `ROUND ${r}`, 3.5);
+    if (this.special) this.say('UNIT 7: That is not a person. That is NOT a person.', 'stalker', 4);
     this.audio.sting();
-    this.bodycam.glitch = 0.6;
+    this.bodycam.glitch = this.special ? 1 : 0.6;
   }
 
   stats() {
     const r = this.round;
     const hp = r < 10 ? 90 + 40 * (r - 1) : 450 * Math.pow(1.1, r - 9);
+    if (this.special) return { kind: 'stalker', hp: hp * 0.55, speed: 3.9 + Math.random() * 0.6, damage: 25 };
+    const brutes = this.zombies.filter((z) => !z.dead && z.kind === 'brute').length;
+    if (r >= 6 && brutes < 2 && Math.random() < 0.07) {
+      this.say('UNIT 7: Big one coming through!', 'brute', 3);
+      return { kind: 'brute', hp: hp * 4.5, speed: 1.3, damage: 55 };
+    }
     const runner = Math.random() < Math.max(0, Math.min(0.65, (r - 3) * 0.09));
     const speed = runner ? 3.1 + Math.random() * 0.8 : Math.min(2.2, 0.85 + r * 0.1 + Math.random() * 0.5);
-    return { hp, speed, damage: 34 };
+    return { kind: 'walker', hp, speed, damage: 34 };
   }
 
   spawn() {
@@ -462,8 +584,32 @@ export class Game {
       }
     }
 
+    this.time += dt;
     this.player.update(dt);
     this.world.update(dt);
+    this.weather.update(dt, this.player.pos);
+    this.scene.fog.density += (this.fogTarget - this.scene.fog.density) * (1 - Math.exp(-dt * 0.5));
+
+    // radio traffic
+    for (let i = this.subs.length - 1; i >= 0; i--) {
+      if (this.subs[i].at > this.time) continue;
+      this.hud.sub(this.subs[i].text, 4.6);
+      this.audio.radio();
+      this.subs.splice(i, 1);
+    }
+
+    // the house makes noises of its own
+    this.ambient -= dt;
+    if (this.ambient <= 0) {
+      this.ambient = 12 + Math.random() * 24;
+      const a = Math.random() * 6.28, d = 4 + Math.random() * 6;
+      this.audio.creak(tmpA.set(this.player.pos.x + Math.cos(a) * d, 0, this.player.pos.z + Math.sin(a) * d));
+    }
+
+    const bf = this.buffs;
+    bf.insta = Math.max(0, bf.insta - dt);
+    bf.double = Math.max(0, bf.double - dt);
+    this.hud.buffs((bf.insta > 0 ? `ONE-SHOT ${Math.ceil(bf.insta)}s  ` : '') + (bf.double > 0 ? `2X POINTS ${Math.ceil(bf.double)}s` : ''));
 
     this.navTimer -= dt;
     if (this.navTimer <= 0) {
@@ -487,6 +633,8 @@ export class Game {
         this.phase = 'break';
         this.timer = 9;
         this.audio.roundEnd();
+        this.fogTarget = 0.045;
+        if (this.special && this.lastDown) this.spawnDrop(this.lastDown, 'ammo');
       }
     }
 
@@ -520,7 +668,7 @@ export class Game {
 
     this.fx.update(dt);
     this.updateCrate(dt);
-    this.updateDrop(dt);
+    this.updateDrops(dt);
     if (!this.over) this.updateInteract(dt);
     for (const p of PERKS) p.lamp.material.color.setHex(this.world.power && !this.player.perks.has(p.id) ? p.color : 0x151515);
 

@@ -31,6 +31,15 @@ boards off the windows and climb in. Hits and kills earn points, which pay for:
 - the evidence locker, which hands out a random weapon and moves after a few uses
 - injector cabinets (perks), once the generator in the utility room is running
 
+- a workbench in the hall that upgrades the weapon in hand (needs power)
+
+Also in the mix:
+
+- power-up drops: ammunition, one-shot kills, double points, rebuilt barricades, purge
+- brutes from round 6, and every fifth round a pack of fast, charred stalkers in thick fog
+- rain, lightning that silhouettes whatever is outside, and radio traffic as subtitles
+- mouse sensitivity, volume and your best round are saved in the browser
+
 Zombies are jointed voxel bodies with flesh and bone under the surface: bullets
 carve holes, limbs come off, and a zombie that loses a leg keeps crawling.
 
@@ -41,4 +50,4 @@ carve holes, limbs come off, and a zombie that loses a leg keeps crawling.
 - `js/player.js`, `js/weapons.js` — controller, weapon stats and voxel models
 - `js/zombie.js`, `js/nav.js` — voxel zombies, damage, behaviour, pathfinding
 - `js/world.js`, `js/props.js`, `js/voxel.js` — farmhouse, furniture, voxel mesher
-- `js/fx.js`, `js/bodycam.js`, `js/audio.js` — gore, camera shader, synthesised sound
+- `js/fx.js`, `js/weather.js`, `js/bodycam.js`, `js/audio.js` — gore, rain and lightning, camera shader, synthesised sound

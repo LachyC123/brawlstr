@@ -271,3 +271,18 @@ export function tree(seed, dead = false) {
   }
   return g;
 }
+
+export function workbench() {
+  const g = new VoxelGrid(26, 24, 12);
+  g.box(0, 15, 0, 26, 17, 12, (x, y, z) => shade(WOOD, (z % 4 === 0 ? 0.7 : 1) * (0.85 + hash3(x, y, z) * 0.3)));
+  for (const [x, z] of [[1, 1], [23, 1], [1, 9], [23, 9]]) g.box(x, 0, z, x + 2, 15, z + 2, DARKWOOD);
+  g.box(1, 5, 1, 25, 6, 11, noisy(DARKWOOD, 0.2));
+  g.box(0, 17, 0, 26, 24, 1, noisy(0x4a4d50, 0.15));                 // pegboard
+  for (let x = 2; x < 24; x += 4) g.box(x, 19, 1, x + 1, 23, 2, x % 8 === 2 ? 0x8a2a1c : METAL);
+  g.box(3, 17, 5, 8, 20, 10, noisy(0x2c3238, 0.2));                  // vise
+  g.box(4, 20, 6, 7, 21, 9, METAL);
+  g.box(14, 17, 4, 22, 18, 6, METAL);                                // tools
+  g.box(15, 17, 8, 17, 19, 10, 0xa88a22);
+  g.box(3, 6, 3, 10, 11, 9, noisy(0x39452c, 0.2));                   // ammo tin
+  return g;
+}

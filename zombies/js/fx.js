@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 const MAX_DEBRIS = 3500;
-const MAX_DECALS = 700;
+const MAX_DECALS = 1300;
 const GRAVITY = -14;
 const BLOOD = [0x7a0c0c, 0x5c0808, 0x8f1410, 0x450606];
 
@@ -109,7 +109,7 @@ export class Fx {
     this.burst(p, dir, hex, 1, speed, size, false);
   }
 
-  decal(point, normal, size) {
+  decal(point, normal, size, hex = null) {
     const i = this.nextDecal;
     this.nextDecal = (this.nextDecal + 1) % MAX_DECALS;
     tmpQ.setFromUnitVectors(Z, normal);
@@ -118,7 +118,7 @@ export class Fx {
     tmpV.copy(point).addScaledVector(normal, 0.006 + Math.random() * 0.006);
     tmpM.compose(tmpV, tmpQ, tmpS.set(size, size, 1));
     this.decals.setMatrixAt(i, tmpM);
-    this.decals.setColorAt(i, this.color.set(BLOOD[(Math.random() * BLOOD.length) | 0]).multiplyScalar(0.6 + Math.random() * 0.5));
+    this.decals.setColorAt(i, this.color.set(hex ?? BLOOD[(Math.random() * BLOOD.length) | 0]).multiplyScalar(0.6 + Math.random() * 0.5));
     this.decals.instanceMatrix.needsUpdate = true;
     this.decals.instanceColor.needsUpdate = true;
     return i;

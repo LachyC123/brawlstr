@@ -200,6 +200,7 @@ export class World {
       mesh.applyMatrix4(tmpM);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.userData.dynamic = true;
       this.scene.add(mesh);
       this.meshes.push(mesh);
       return mesh;
@@ -315,13 +316,15 @@ export class World {
 
   setPlanks(win, count) {
     win.count = Math.max(0, Math.min(win.max, count));
-    win.planks.forEach((p, i) => { p.visible = i < win.count; });
+    // layers rather than `visible`, so bullets pass through missing boards too
+    win.planks.forEach((p, i) => { p.layers.set(i < win.count ? 0 : 1); });
   }
 
   door(axis, fixed, at, info) {
     this.doorGrid ||= props.doorSlab();
     const x = axis === 'x' ? at : fixed, z = axis === 'x' ? fixed : at;
     const mesh = this.voxel(this.doorGrid, x, 0, z, axis === 'x' ? 0 : 1, { collide: false });
+    mesh.userData.dynamic = true;
     const collider = axis === 'x' ? this.collider(x, z, 1.1, T) : this.collider(x, z, T, 1.1);
     const door = { ...info, mesh, collider, open: false, pos: new THREE.Vector3(x, 1, z) };
     this.doors.push(door);

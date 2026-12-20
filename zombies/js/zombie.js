@@ -33,8 +33,11 @@ function build(sx, sy, sz, fn) {
   return g;
 }
 
-function makeTemplates(v) {
-  const shirtC = SHIRTS[v % SHIRTS.length], pantsC = PANTS[v % PANTS.length], skinC = SKINS[v % SKINS.length];
+function makeTemplates(v, stalker = false) {
+  // stalkers are charred, unclothed things: one dark colour for everything
+  const shirtC = stalker ? 0x1b1719 : SHIRTS[v % SHIRTS.length];
+  const pantsC = stalker ? 0x181516 : PANTS[v % PANTS.length];
+  const skinC = stalker ? 0x1e1a1c : SKINS[v % SKINS.length];
   // mottled dead skin with bruising and dark veins
   const skin = (x, y, z) => {
     const bruise = low(x, y, z, v * 3);
@@ -147,14 +150,26 @@ function makeTemplates(v) {
 }
 
 let TEMPLATES = null;
+let STALKER = null;
+
+const eyeGeo = new THREE.BoxGeometry(0.028, 0.028, 0.012);
+const EYE = {
+  walker: new THREE.MeshBasicMaterial({ color: 0x5a5430 }),
+  brute: new THREE.MeshBasicMaterial({ color: 0x7a6a30 }),
+  stalker: new THREE.MeshBasicMaterial({ color: 0xd02a18 }),
+};
 
 const MULT = { head: 2.5, torso: 1, arm: 0.6, leg: 0.6 };
 
 export class Zombie {
   constructor(game, x, z, stats) {
-    TEMPLATES ||= [0, 1, 2, 3, 4, 5].map(makeTemplates);
+    TEMPLATES ||= [0, 1, 2, 3, 4, 5].map((v) => makeTemplates(v));
     this.game = game;
-    this.tpl = TEMPLATES[(Math.random() * TEMPLATES.length) | 0];
+    this.kind = stats.kind || 'walker';
+    this.scale = this.kind === 'brute' ? 1.35 : this.kind === 'stalker' ? 0.94 : 1;
+    const variant = (Math.random() * TEMPLATES.length) | 0;
+    if (this.kind === 'stalker') this.tpl = STALKER ||= makeTemplates(6, true);
+    else this.tpl = TEMPLATES[variant];
     this.maxHp = this.hp = stats.hp;
     this.speed = stats.speed;
     this.damage = stats.damage;
@@ -191,6 +206,17 @@ export class Zombie {
       this.legs.push({ upper: ul, lower: ll, s });
     }
     torso.hp = Infinity;
+    // eyes catch the light: often the first thing you see of them
+    this.eyes = [];
+    for (const ex of [4, 9]) {
+      if (this.kind !== 'stalker' && variant % 3 === 1 && ex === 9) continue;
+      const eye = new THREE.Mesh(eyeGeo, EYE[this.kind]);
+      eye.position.set((ex + 0.5 - 7) * S, 9.5 * S, 6 * S + 0.007);
+      eye.userData.voxel = [ex, 9, 12];
+      this.head.mesh.add(eye);
+      this.eyes.push(eye);
+    }
+    root.scale.setScalar(this.scale);
     root.position.copy(this.pos);
     body.position.y = HIP - 1.9;          // rises out of the ground
     game.scene.add(root);
@@ -250,6 +276,7 @@ export class Zombie {
     if (removed) {
       part.count -= removed;
       this.remesh(part);
+      if (part.kind === 'head') for (const e of this.eyes) if (g.get(...e.userData.voxel) < 0) e.visible = false;
     }
     fx.blood(point, dir, 6 + (weapon.carve * 3 | 0), 3.5);
     fx.blood(point, tmpC.copy(dir).multiplyScalar(-0.5), 3, 2);
@@ -361,7 +388,7 @@ export class Zombie {
     this.groan -= dt;
     if (this.groan <= 0) {
       this.groan = 3 + Math.random() * 7;
-      game.audio.groan(this.pos, dist);
+      if (this.kind === 'stalker') game.audio.screech(this.pos, dist); else game.audio.groan(this.pos, dist, this.kind === 'brute');
     }
 
     switch (this.state) {
@@ -387,7 +414,7 @@ export class Zombie {
           if (n.ok) { moveX = n.x - this.pos.x; moveZ = n.z - this.pos.z; } else { moveX = dx; moveZ = dz; }
         }
         moving = true;
-        if (near && dist < (this.crawl ? 1.05 : 1.15) && this.attackCool <= 0) { this.state = 'attack'; this.t = 0; }
+        if (near && dist < (this.crawl ? 1.05 : 1.15) * this.scale && this.attackCool <= 0) { this.state = 'attack'; this.t = 0; }
         break;
       }
       case 'toWindow': {
@@ -403,7 +430,7 @@ export class Zombie {
         this.faceTo(w.center.x - this.pos.x, w.center.z - this.pos.z, dt);
         if (dist < 1.25 && this.attackCool <= 0) { this.state = 'attack'; this.t = 0; this.resume = 'tear'; break; }
         if (w.count <= 0) { this.state = 'climb'; this.t = 0; this.from = this.pos.clone(); break; }
-        if (this.t > 1.5) {
+        if (this.t > (this.kind === 'stalker' ? 0.6 : this.kind === 'brute' ? 0.9 : 1.5)) {
           this.t = 0;
           game.world.setPlanks(w, w.count - 1);
           tmpA.set(w.center.x, 1.4, w.center.z);
@@ -426,7 +453,7 @@ export class Zombie {
         this.faceTo(dx, dz, dt);
         if (this.t > 0.42 && !this.struck) {
           this.struck = true;
-          if (dist < 1.5 && game.nav.distAt(this.pos.x, this.pos.z) <= 4) player.hurt(this.damage, this.pos);
+          if (dist < 1.5 * this.scale && game.nav.distAt(this.pos.x, this.pos.z) <= 4) player.hurt(this.damage, this.pos);
         }
         if (this.t > 0.8) {
           this.struck = false;
@@ -449,7 +476,8 @@ export class Zombie {
     }
     if (this.state !== 'climb' && this.state !== 'spawn') {
       // keep off the player and out of the furniture
-      if (dist < 0.8 && dist > 0.001) { this.pos.x -= (dx / dist) * (0.8 - dist); this.pos.z -= (dz / dist) * (0.8 - dist); }
+      const keep = 0.8 * this.scale;
+      if (dist < keep && dist > 0.001) { this.pos.x -= (dx / dist) * (keep - dist); this.pos.z -= (dz / dist) * (keep - dist); }
       game.world.resolve(this.pos, RADIUS, false);
     }
     this.root.position.set(this.pos.x, 0, this.pos.z);
@@ -499,7 +527,7 @@ export class Zombie {
     const climb = this.climbK ? Math.sin(this.climbK * Math.PI) : 0;
     const stride = moving ? 1 : 0;
     lerp(body.position, 'y', HIP - Math.abs(Math.sin(p)) * 0.03 * stride + climb * 0.5);
-    lerp(body.rotation, 'x', 0.16 + attack * 0.45 + climb * 0.9 + tearing * 0.08);
+    lerp(body.rotation, 'x', (this.kind === 'stalker' ? 0.62 : 0.16) + attack * 0.45 + climb * 0.9 + tearing * 0.08);
     body.rotation.z = Math.sin(p) * 0.07 * stride + Math.sin(t * 1.3 + this.seed) * 0.03 + jerk;
     if (this.head.alive) {
       this.head.mesh.rotation.z = Math.sin(t * 1.7 + this.seed) * 0.22 + jerk;
@@ -508,7 +536,7 @@ export class Zombie {
     for (const a of this.arms) {
       if (!a.upper.alive) continue;
       // one arm reaches, the other hangs, depending on the individual
-      const reach = (a.s > 0) === (this.armStyle > 0.5) || this.armStyle > 0.8 ? 1 : 0.35;
+      const reach = this.kind === 'stalker' ? 0.75 : (a.s > 0) === (this.armStyle > 0.5) || this.armStyle > 0.8 ? 1 : 0.35;
       let rx = -1.35 * reach + Math.sin(p + a.s) * 0.18 * stride + Math.sin(t * 2 + a.s + this.seed) * 0.06;
       rx = rx * (1 - attack) + (-2.3 + attack * 1.2) * attack;
       if (this.state === 'tear') rx = -1.5 + tearing * 0.5 * a.s;
