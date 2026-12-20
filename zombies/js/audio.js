@@ -13,7 +13,19 @@ export class GameAudio {
     const ctx = this.ctx = new Ctx();
     this.master = ctx.createGain();
     this.master.gain.value = this.volume ?? 0.8;
-    this.master.connect(ctx.destination);
+    // Everything passes through a low-pass that slams shut after a gunshot in a
+    // room (ears) and a hard compressor that pumps like a bodycam mic.
+    this.muffle = ctx.createBiquadFilter();
+    this.muffle.type = 'lowpass';
+    this.muffle.frequency.value = 20000;
+    this.muffle.Q.value = 0.4;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -20;
+    comp.knee.value = 6;
+    comp.ratio.value = 14;
+    comp.attack.value = 0.002;
+    comp.release.value = 0.4;
+    this.master.connect(this.muffle).connect(comp).connect(ctx.destination);
 
     const len = ctx.sampleRate * 2;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -170,11 +182,34 @@ export class GameAudio {
     this.tone(90, 50, 0.07, running ? 0.22 : 0.12);
   }
 
-  shot(def) {
+  shot(def, inside = false) {
+    if (!this.ctx) return;
     const big = Math.min(1, def.kick * 3);
+    this.burst(0.025, 3800, 'highpass', 1.1 + big * 0.5);                  // the crack
     this.burst(0.2 + big * 0.25, 2200 - big * 900, 'lowpass', 1.0 + big * 0.5);
-    this.burst(0.7 + big * 0.6, 520, 'lowpass', 0.3 + big * 0.25);
     this.tone(170 - big * 50, 36, 0.16 + big * 0.14, 0.8 + big * 0.4);
+    if (!inside) {
+      // open air: a thin report, then it comes back off the tree line
+      this.burst(0.7 + big * 0.6, 520, 'lowpass', 0.3 + big * 0.25);
+      this.burst(0.5, 900, 'lowpass', 0.14 + big * 0.1, 1, null, 0.3);
+      this.burst(0.7, 600, 'lowpass', 0.07 + big * 0.06, 1, null, 0.62);
+      return;
+    }
+    // a small room: the blast slaps back off every wall, then rumbles
+    this.tone(95, 30, 0.3 + big * 0.2, 1.1 + big * 0.6);
+    const taps = [0.017, 0.038, 0.061, 0.097, 0.14];
+    for (let i = 0; i < taps.length; i++) {
+      this.burst(0.07 + i * 0.02, 1900 - i * 260, 'bandpass', (0.75 + big * 0.5) * (1 - i * 0.16), 0.8, null, taps[i] * (0.85 + Math.random() * 0.3));
+    }
+    this.burst(1.0 + big * 0.9, 620, 'lowpass', 0.55 + big * 0.45, 1, null, 0.03);
+    this.burst(0.5 + big * 0.3, 240, 'lowpass', 0.5 + big * 0.4, 1, null, 0.02);
+    // ears: a thin whine, and the world goes dull for a moment
+    this.tone(3900 + Math.random() * 500, 3800, 0.8 + big * 1.4, 0.012 + big * 0.03);
+    const f = this.muffle.frequency, t = this.ctx.currentTime;
+    f.cancelScheduledValues(t);
+    f.setValueAtTime(f.value, t);
+    f.setTargetAtTime(3200 - big * 2300, t + 0.05, 0.025);
+    f.setTargetAtTime(20000, t + 0.22 + big * 0.35, 0.5 + big * 0.6);
   }
 
   dry() { this.burst(0.03, 3500, 'bandpass', 0.35, 6); }

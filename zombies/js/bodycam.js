@@ -11,6 +11,8 @@ varying vec2 vUv;
 uniform sampler2D tScene;
 uniform vec2 uRes;
 uniform float uTime, uExposure, uFlash, uGlitch, uAspect, uNoise, uHurt;
+uniform vec2 uFlashPos, uBand;
+uniform vec3 uFlashCol;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -42,14 +44,23 @@ void main() {
   float bj = hash(blk + floor(uTime * 12.0));
   uv += step(0.992 - uGlitch * 0.25, bj) * (vec2(hash(blk), hash(blk + 7.0)) - 0.5) * 0.012;
 
-  float k = 0.42;
-  vec2 lr = lens(uv, k * 1.04), lg = lens(uv, k), lb = lens(uv, k * 0.96);
+  // the report punches the picture in and smears the colour channels apart
+  uv = 0.5 + (uv - 0.5) * (1.0 - uFlash * 0.03);
+  float k = 0.42, ca = 0.04 * (1.0 + uFlash * 3.0);
+  vec2 lr = lens(uv, k * (1.0 + ca)), lg = lens(uv, k), lb = lens(uv, k * (1.0 - ca));
   vec3 col = vec3(texture2D(tScene, lr).r, texture2D(tScene, lg).g, texture2D(tScene, lb).b);
   float inside = step(0.0, lg.x) * step(lg.x, 1.0) * step(0.0, lg.y) * step(lg.y, 1.0);
 
-  col *= uExposure * (1.0 + uFlash * 5.0);
+  // A muzzle flash is shorter than the sensor readout, so a rolling shutter
+  // only catches it across a band of rows; the rest of the frame gets the spill.
+  float band = smoothstep(uBand.x - 0.03, uBand.x, vUv.y) * (1.0 - smoothstep(uBand.y, uBand.y + 0.03, vUv.y));
+  float gain = uFlash * mix(0.3, 1.0, band);
+  vec2 fd = vUv - uFlashPos;
+  fd.x *= uAspect;
+  float glow = exp(-dot(fd, fd) * 16.0) + 0.7 * exp(-abs(fd.y) * 60.0) * exp(-abs(fd.x) * 1.5);
+  col = col * uExposure * (1.0 + gain * 6.0) + uFlashCol * glow * uFlash * 3.0;
   col = col / (1.0 + col);                       // highlights roll off and clip
-  col = mix(col, vec3(1.0), uFlash * 0.25);
+  col = mix(col, vec3(1.0, 0.9, 0.72) * (0.55 + uFlashCol * 0.6), gain * 0.3);
 
   float lum = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(vec3(lum), col, 0.72 - uHurt * 0.5) * vec3(0.95 + uHurt * 0.2, 1.02 - uHurt * 0.12, 1.0 - uHurt * 0.14);
@@ -85,6 +96,9 @@ export class Bodycam {
       uAspect: { value: 1 },
       uNoise: { value: 0.08 },
       uHurt: { value: 0 },
+      uFlashPos: { value: new THREE.Vector2(0.6, 0.4) },
+      uBand: { value: new THREE.Vector2(0, 1) },
+      uFlashCol: { value: new THREE.Color(1, 0.62, 0.3) },
     };
     this.quadScene = new THREE.Scene();
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);

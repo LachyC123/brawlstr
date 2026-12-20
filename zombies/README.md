@@ -37,6 +37,7 @@ Also in the mix:
 
 - power-up drops: ammunition, one-shot kills, double points, rebuilt barricades, purge
 - brutes from round 6, and every fifth round a pack of fast, charred stalkers in thick fog
+- gunfire indoors: the flash lights the whole room and throws shadows up the walls, the camera clips and then drops into the dark, smoke hangs, dust falls from the ceiling, and the report slaps off the walls and leaves your ears dull
 - rain, lightning that silhouettes whatever is outside, and radio traffic as subtitles
 - mouse sensitivity, volume and your best round are saved in the browser
 

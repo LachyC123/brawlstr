@@ -4,6 +4,7 @@ import * as THREE from 'three';
 
 const MAX_DEBRIS = 3500;
 const MAX_DECALS = 1300;
+const MAX_PUFFS = 320;
 const GRAVITY = -14;
 const BLOOD = [0x7a0c0c, 0x5c0808, 0x8f1410, 0x450606];
 
@@ -73,6 +74,25 @@ export class Fx {
       this.decals.setColorAt(i, this.color.set(0));
     }
     this.nextDecal = 0;
+
+    // gun smoke and sparks: additive cubes that fade out by darkening
+    this.puffs = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }),
+      MAX_PUFFS,
+    );
+    this.puffs.frustumCulled = false;
+    this.puffs.renderOrder = 5;
+    scene.add(this.puffs);
+    this.puffData = [];
+    for (let i = 0; i < MAX_PUFFS; i++) {
+      this.puffs.setMatrixAt(i, zero);
+      this.puffs.setColorAt(i, this.color.set(0));
+      this.puffData.push({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 0, g: 0, b: 0, s0: 0, s1: 0, grav: 0, drag: 0, lit: 0, rot: 0 });
+    }
+    this.nextPuff = 0;
+    this.glow = 0;          // how hard the muzzle flash is lighting the smoke right now
+    this.glowCol = new THREE.Color(1, 0.6, 0.3);
     this.pools = [];
     this.gibs = [];
     this.bleeds = [];
@@ -153,8 +173,70 @@ export class Fx {
     this.bleeds.push({ obj, local: local.clone(), t: seconds, dir });
   }
 
+  // One additive particle. `lit` particles (smoke) flare up with the muzzle flash.
+  puff(pos, vx, vy, vz, r, g, b, life, s0, s1, grav = 0, drag = 0, lit = 0) {
+    const p = this.puffData[this.nextPuff];
+    this.nextPuff = (this.nextPuff + 1) % MAX_PUFFS;
+    p.life = p.max = life;
+    p.x = pos.x; p.y = pos.y; p.z = pos.z;
+    p.vx = vx; p.vy = vy; p.vz = vz;
+    p.r = r; p.g = g; p.b = b;
+    p.s0 = s0; p.s1 = s1; p.grav = grav; p.drag = drag; p.lit = lit;
+    p.rot = Math.random() * 6;
+  }
+
+  // Smoke rolling out of the barrel. Indoors it hangs in the room.
+  smoke(pos, dir, count, linger) {
+    for (let i = 0; i < count; i++) {
+      const s = 0.6 + Math.random() * 2.6;
+      const v = 0.055 + Math.random() * 0.05;
+      this.puff(pos,
+        dir.x * s + (Math.random() - 0.5) * 0.9, dir.y * s + (Math.random() - 0.3) * 0.7, dir.z * s + (Math.random() - 0.5) * 0.9,
+        v, v, v * 1.08, linger * (0.5 + Math.random() * 0.7), 0.03, 0.12 + Math.random() * 0.16, 0.18, 3.2, 1);
+    }
+  }
+
+  sparks(pos, dir, count, r, g, b) {
+    for (let i = 0; i < count; i++) {
+      const s = 4 + Math.random() * 9;
+      this.puff(pos,
+        (dir.x + (Math.random() - 0.5) * 0.9) * s, (dir.y + (Math.random() - 0.4) * 0.9) * s, (dir.z + (Math.random() - 0.5) * 0.9) * s,
+        r * 5, g * 5, b * 5, 0.08 + Math.random() * 0.28, 0.012, 0.004, -9, 1.5, 0);
+    }
+  }
+
+  updatePuffs(dt) {
+    const d = this.dummy, col = this.color, glow = this.glow, gc = this.glowCol;
+    let dirty = false;
+    for (let i = 0; i < MAX_PUFFS; i++) {
+      const p = this.puffData[i];
+      if (p.life <= 0) continue;
+      dirty = true;
+      p.life -= dt;
+      if (p.life <= 0) { d.scale.setScalar(0); d.updateMatrix(); this.puffs.setMatrixAt(i, d.matrix); continue; }
+      const k = 1 - p.life / p.max, damp = Math.exp(-dt * p.drag);
+      p.vx *= damp; p.vz *= damp;
+      p.vy = p.vy * damp + p.grav * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      if (p.y < 0.02) { p.y = 0.02; p.vy *= -0.3; }
+      d.position.set(p.x, p.y, p.z);
+      d.rotation.set(p.rot, p.rot * 1.7 + k, 0);
+      d.scale.setScalar(p.s0 + (p.s1 - p.s0) * (p.lit ? Math.sqrt(k) : k));
+      d.updateMatrix();
+      this.puffs.setMatrixAt(i, d.matrix);
+      const fade = p.lit ? Math.min(1, k * 8) * (1 - k) * (1 - k) : 1 - k * k;
+      const boost = p.lit * glow;
+      this.puffs.setColorAt(i, col.setRGB((p.r + gc.r * boost) * fade, (p.g + gc.g * boost) * fade, (p.b + gc.b * boost) * fade));
+    }
+    if (dirty) {
+      this.puffs.instanceMatrix.needsUpdate = true;
+      this.puffs.instanceColor.needsUpdate = true;
+    }
+  }
+
   update(dt) {
     this.updateDebris(dt);
+    this.updatePuffs(dt);
 
     for (let k = this.pools.length - 1; k >= 0; k--) {
       const p = this.pools[k];

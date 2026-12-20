@@ -13,6 +13,7 @@ const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
 const tmpC = new THREE.Vector3();
 const tmpD = new THREE.Vector3();
+const DOWN = new THREE.Vector3(0, -1.6, 0);
 const tmpE = new THREE.Vector3();
 
 export class Player {
@@ -20,6 +21,7 @@ export class Player {
     this.game = game;
     const { camera, scene } = game;
     this.camera = camera;
+    this.baseFov = camera.fov;
     this.pos = new THREE.Vector3(-2.2, 0, 3.2);
     this.vel = new THREE.Vector3();
     this.aimYaw = 0.6; this.aimPitch = 0;
@@ -77,11 +79,28 @@ export class Player {
     this.spill.position.set(0, 0.05, 0.1);
     camera.add(this.spill);
 
-    this.muzzle = new THREE.PointLight(0xffb060, 0, 14, 1.6);
+    this.muzzle = new THREE.PointLight(0xffb060, 0, 16, 1.5);
     mount.add(this.muzzle);
-    this.flashMesh = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.14), new THREE.MeshBasicMaterial({ color: 0xffd28a }));
-    this.flashMesh.visible = false;
-    mount.add(this.flashMesh);
+    // voxel flash: a forward spike and crossed petals, pushed past white so the sensor clips
+    const flashMat = this.flashMat = new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false });
+    const flash = this.flashMesh = new THREE.Group();
+    const part = (w, h, d, z, rz) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), flashMat);
+      m.position.z = z; m.rotation.z = rz; flash.add(m);
+    };
+    part(0.05, 0.05, 0.34, -0.15, 0.78);
+    part(0.09, 0.09, 0.12, -0.05, 0);
+    part(0.3, 0.035, 0.05, -0.04, 0); part(0.035, 0.3, 0.05, -0.04, 0);
+    part(0.22, 0.03, 0.08, -0.07, 0.78); part(0.03, 0.22, 0.08, -0.07, 0.78);
+    flash.visible = false;
+    flash.renderOrder = 6;
+    mount.add(flash);
+    this.strobe = 0;        // muzzle flash thrown down the weapon light's shadowed cone
+    this.punch = 0;         // field-of-view jolt
+    this.roll = 0;
+    this.inside = false;
+    this.warm = new THREE.Color();
+    this.cool = new THREE.Color(0xdfe8ff);
 
     this.give('pistol');
   }
@@ -215,8 +234,16 @@ export class Player {
     this.camera.rotation.set(
       this.camPitch + swayPitch + jx + this.kick * 0.35,
       this.camYaw + swayYaw + jy,
-      Math.sin(this.bob) * 0.012 * amp + side * -0.012,
+      Math.sin(this.bob) * 0.012 * amp + side * -0.012 + this.roll,
     );
+    this.roll *= Math.exp(-dt * 11);
+    if (this.punch > 0.01 || this.camera.fov !== this.baseFov) {
+      this.punch *= Math.exp(-dt * 13);
+      this.camera.fov = this.baseFov + (this.punch > 0.01 ? this.punch : 0);
+      this.camera.updateProjectionMatrix();
+    }
+    const px = this.pos.x, pz = this.pos.z;
+    this.inside = (Math.abs(px) < 7 && Math.abs(pz) < 5) || (Math.abs(px - 14) < 2.3 && Math.abs(pz + 12) < 1.95);
 
     // weapon handling
     const slot = this.slot, def = slot.def;
@@ -267,11 +294,17 @@ export class Player {
     if (Math.random() < dt * 0.25) this.lightDip = 0.05 + Math.random() * 0.12;
     this.lightDip -= dt;
     const flicker = this.lightDip > 0 ? 0.25 + Math.random() * 0.4 : 1;
-    this.light.intensity = this.lightOn ? LIGHT * flicker : 0;
-    this.spill.intensity = this.lightOn ? 0.9 * flicker : 0.08;
+    // The flash also goes down the weapon light's cone, so for a frame or two
+    // everything in front of the gun throws a hard shadow up the walls.
+    this.strobe *= Math.exp(-dt * 40);
+    const strobe = this.strobe > 0.02 ? this.strobe : 0;
+    this.light.intensity = (this.lightOn ? LIGHT * flicker : 0) + strobe * LIGHT * (this.lightOn ? 2.4 : 0.55);
+    this.light.color.copy(this.cool).lerp(this.warm, Math.min(1, strobe * 1.5));
+    this.spill.intensity = (this.lightOn ? 0.9 * flicker : 0.08) + strobe * 5;
 
-    this.muzzle.intensity *= Math.exp(-dt * 45);
-    this.flashMesh.visible = this.muzzle.intensity > 12;
+    this.muzzle.intensity *= Math.exp(-dt * 42);
+    this.flashMesh.visible = this.strobe > 0.22;
+    game.fx.glow = this.muzzle.intensity * 0.006;
 
     const busy = this.swap > 0 || this.melee > 0;
     if (input.pressed('KeyR') && !busy) {
@@ -311,17 +344,33 @@ export class Player {
     }
     slot.ammo--;
     this.cooldown = def.gap;
+    const inside = this.inside, bodycam = game.bodycam;
+    const power = Math.min(1, 0.35 + def.kick * 1.7);       // how violent this shot is
+    const room = inside ? 1 : 0.45;                          // walls throw it all back at you
     this.kick += def.kick;
-    this.shake += def.kick * 0.3;
+    this.shake += def.kick * 0.3 + power * 0.05 * room;
+    this.roll += (Math.random() - 0.5) * power * 0.07 * room;
+    this.punch = Math.min(7, this.punch + power * 4.5 * room);
     this.aimPitch += def.kick * 0.12;
     this.aimYaw += (Math.random() - 0.5) * def.kick * 0.12;
-    this.muzzle.intensity = 60;
-    this.muzzle.color.setHex(def.up ? 0x9ac8ff : 0xffb060);
-    this.flashMesh.material.color.setHex(def.up ? 0xbfe0ff : 0xffd28a);
+
+    const dim = this.lightOn ? 1 : 0.3;                     // the sensor is wide open in the dark
+    this.muzzle.intensity = (inside ? 190 : 70) * (0.5 + power * 0.8) * dim;
+    this.strobe = 0.55 + power * 0.6;
+    if (def.up) { this.muzzle.color.setRGB(0.55, 0.78, 1); this.warm.setRGB(0.6, 0.8, 1); this.flashMat.color.setRGB(2.2, 3.4, 5); bodycam.uniforms.uFlashCol.value.setRGB(0.4, 0.65, 1); game.fx.glowCol.setRGB(0.4, 0.65, 1); }
+    else { this.muzzle.color.setRGB(1, 0.58, 0.24); this.warm.setRGB(1, 0.62, 0.3); this.flashMat.color.setRGB(5, 3.2, 1.3); bodycam.uniforms.uFlashCol.value.setRGB(1, 0.62, 0.3); game.fx.glowCol.setRGB(1, 0.6, 0.3); }
+    const fs = (0.55 + power * 0.9) * (0.8 + Math.random() * 0.5);
+    this.flashMesh.scale.set(fs * (0.7 + Math.random() * 0.6), fs * (0.7 + Math.random() * 0.6), fs * (0.8 + Math.random() * 0.7));
     this.flashMesh.rotation.z = Math.random() * 3;
-    game.bodycam.flash = Math.min(1.2, 0.5 + def.kick * 2);
-    game.bodycam.glitch = Math.max(game.bodycam.glitch, 0.12 + def.kick * 0.6);
-    game.audio.shot(def);
+
+    // sensor: the flash clips a band of rows, then the auto-exposure stops right
+    // down and the room drops into the dark until it recovers
+    bodycam.flash = Math.min(1.6, (0.55 + power * 0.7) * (inside ? 1.25 : 0.8)) * (this.lightOn ? 1 : 0.6);
+    const y0 = Math.random() * 0.55;
+    bodycam.uniforms.uBand.value.set(y0, y0 + 0.3 + Math.random() * 0.45);
+    bodycam.exposure = Math.max(bodycam.exposureTarget * 0.3, bodycam.exposure * (1 - power * (inside ? 0.5 : 0.22)));
+    bodycam.glitch = Math.max(bodycam.glitch, 0.12 + def.kick * 0.6 + power * 0.18 * room);
+    game.audio.shot(def, inside);
 
     this.camera.updateMatrixWorld(true);
     const origin = this.mount.localToWorld(tmpA.copy(slot.model.userData.muzzle));
@@ -330,6 +379,17 @@ export class Player {
     const right = tmpD.set(1, 0.6, 0).transformDirection(this.camera.matrixWorld);
     game.fx.burst(tmpE.copy(origin).addScaledVector(base, -0.12), right, 0xb08a30, 1, 2.2, 0.02);
     game.audio.casing();
+    tmpE.copy(origin).project(this.camera);
+    bodycam.uniforms.uFlashPos.value.set(tmpE.x * 0.5 + 0.5, tmpE.y * 0.5 + 0.5);
+    game.fx.sparks(origin, base, 3 + (power * 9 | 0), def.up ? 0.5 : 1, def.up ? 0.75 : 0.6, def.up ? 1 : 0.25);
+    game.fx.smoke(origin, base, 2 + (power * 4 | 0), inside ? 3.2 : 0.9);
+    // the concussion shakes dust out of the ceiling
+    if (inside && Math.abs(this.pos.x) < 7 && Math.random() < power) {
+      for (let i = 0; i < 1 + (power * 3 | 0); i++) {
+        tmpE.set(this.pos.x + (Math.random() - 0.5) * 3 + base.x * 1.2, 2.62, this.pos.z + (Math.random() - 0.5) * 3 + base.z * 1.2);
+        game.fx.burst(tmpE, DOWN, 0x8f887c, 2 + (Math.random() * 3 | 0), 0.5, 0.012);
+      }
+    }
     for (let i = 0; i < def.pellets; i++) {
       tmpC.set(base.x + (Math.random() - 0.5) * 2 * def.spread, base.y + (Math.random() - 0.5) * 2 * def.spread, base.z + (Math.random() - 0.5) * 2 * def.spread).normalize();
       game.shoot(origin, tmpC, def);
