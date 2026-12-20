@@ -10,7 +10,7 @@ precision highp float;
 varying vec2 vUv;
 uniform sampler2D tScene;
 uniform vec2 uRes;
-uniform float uTime, uExposure, uFlash, uGlitch, uAspect, uNoise;
+uniform float uTime, uExposure, uFlash, uGlitch, uAspect, uNoise, uHurt;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -52,13 +52,13 @@ void main() {
   col = mix(col, vec3(1.0), uFlash * 0.25);
 
   float lum = dot(col, vec3(0.299, 0.587, 0.114));
-  col = mix(vec3(lum), col, 0.72) * vec3(0.95, 1.02, 1.0);
+  col = mix(vec3(lum), col, 0.72 - uHurt * 0.5) * vec3(0.95 + uHurt * 0.2, 1.02 - uHurt * 0.12, 1.0 - uHurt * 0.14);
 
   // sensor gain noise, heavier in the dark
   col += 0.004;
 
   vec2 c = vUv - 0.5;
-  float v = smoothstep(0.78, 0.22, length(c * vec2(1.0, 0.92)));
+  float v = smoothstep(0.78 - uHurt * 0.3, 0.22 - uHurt * 0.12, length(c * vec2(1.0, 0.92)));
   col *= mix(0.12, 1.0, v) * inside;
 
   col = pow(max(col, 0.0), vec3(1.0 / 2.2));
@@ -84,6 +84,7 @@ export class Bodycam {
       uGlitch: { value: 0 },
       uAspect: { value: 1 },
       uNoise: { value: 0.08 },
+      uHurt: { value: 0 },
     };
     this.quadScene = new THREE.Scene();
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -101,6 +102,7 @@ export class Bodycam {
     this.exposureTarget = 1;
     this.flash = 0;
     this.glitch = 0;
+    this.hurt = 0;
   }
 
   resize(w, h) {
@@ -121,7 +123,8 @@ export class Bodycam {
     u.uTime.value = time;
     u.uExposure.value = this.exposure;
     u.uFlash.value = this.flash;
-    u.uGlitch.value = this.glitch;
+    u.uGlitch.value = Math.min(1, this.glitch + this.hurt * 0.12);
+    u.uHurt.value += (this.hurt - u.uHurt.value) * (1 - Math.exp(-dt * 6));
     u.uNoise.value = 0.035 + this.exposure * 0.022;
   }
 

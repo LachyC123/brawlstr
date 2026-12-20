@@ -13,12 +13,20 @@
 <canvas id="view"></canvas>
 
 <div id="hud" class="hidden">
+  <div class="hud-tl" id="round"></div>
   <div class="hud-tr">
     <div><span id="rec">●</span> REC</div>
     <div id="stamp">2026-12-20 02:14:07</div>
     <div>CAM 07 · UNIT 7</div>
   </div>
-  <div class="hud-bl" id="hint">WASD move · SHIFT run · MOUSE aim · CLICK fire · R reload · F light</div>
+  <div id="msg"></div>
+  <div id="prompt"></div>
+  <div class="hud-bl">
+    <div id="perks"></div>
+    <div><span class="label">EVID PTS</span> <span id="points">00500</span> <span id="delta"></span></div>
+    <div id="hint">WASD move · SHIFT run · CLICK fire · R reload/check · Q swap · V knife · E use · F light</div>
+  </div>
+  <div class="hud-br" id="ammo"></div>
 </div>
 
 <div id="start">
@@ -28,7 +36,16 @@
     <h2>RECOVERED FOOTAGE</h2>
     <p class="warn">Contains graphic violence and flashing light.</p>
     <button id="play">▶ BEGIN PLAYBACK</button>
-    <p class="keys">WASD move · SHIFT run · MOUSE aim · CLICK fire · R reload · F weapon light</p>
+    <p class="keys">WASD move · SHIFT run · MOUSE aim · CLICK fire · R reload / check ammo<br>Q swap weapon · V knife · E use / buy · hold E board windows · F weapon light</p>
+  </div>
+</div>
+
+<div id="end" class="hidden">
+  <div class="panel">
+    <div class="tag">CAM 07 · NO FURTHER MOVEMENT RECORDED</div>
+    <h1>SIGNAL LOST</h1>
+    <p id="end-stats"></p>
+    <button id="again">▶ PLAY NEXT TAPE</button>
   </div>
 </div>
 
