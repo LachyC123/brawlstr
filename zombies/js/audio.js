@@ -32,6 +32,24 @@ export class GameAudio {
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
 
+    // television static, somewhere in the living room
+    const st = ctx.createBufferSource();
+    st.buffer = this.noise;
+    st.loop = true;
+    const sf = ctx.createBiquadFilter();
+    sf.type = 'highpass';
+    sf.frequency.value = 2600;
+    this.staticGain = ctx.createGain();
+    this.staticGain.gain.value = 0;
+    const sp = ctx.createPanner();
+    sp.panningModel = 'HRTF';
+    sp.distanceModel = 'inverse';
+    sp.refDistance = 1;
+    sp.rolloffFactor = 2.2;
+    sp.positionX.value = -1.2; sp.positionY.value = 0.8; sp.positionZ.value = 4.2;
+    st.connect(sf).connect(this.staticGain).connect(sp).connect(this.master);
+    st.start();
+
     // wind: looping noise through a slowly wandering low-pass
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
@@ -114,6 +132,30 @@ export class GameAudio {
   powerup() { for (let i = 0; i < 4; i++) this.tone(330 * (1 + i * 0.25), 330 * (1 + i * 0.25), 0.3, 0.14, 'triangle', null, i * 0.07); }
   casing() { this.burst(0.03, 5200, 'bandpass', 0.12, 9, null, 0.35 + Math.random() * 0.15); }
   upgrade() { this.burst(1.2, 1800, 'bandpass', 0.5, 2); this.tone(110, 440, 1.2, 0.3, 'sawtooth'); this.tone(880, 880, 0.5, 0.15, 'triangle', null, 1.2); }
+
+  setStatic(on) {
+    if (!this.ctx || this.staticOn === on) return;
+    this.staticOn = on;
+    this.staticGain.gain.setTargetAtTime(on ? 0.16 : 0, this.ctx.currentTime, 0.05);
+  }
+
+  explosion(pos, dist) {
+    if (!this.ctx) return;
+    const near = Math.max(0, 1 - dist / 14);
+    this.burst(0.05, 3000, 'highpass', 1.2, 1, pos);
+    this.burst(1.8, 300, 'lowpass', 2.2, 1, pos);
+    this.burst(0.6, 1400, 'lowpass', 1.2, 1, pos);
+    this.tone(70, 24, 1.1, 1.6 * (0.3 + near));
+    this.burst(2.6, 500, 'lowpass', 0.5, 1, null, 0.25);
+    if (near > 0.35) {
+      this.tone(4100, 4000, 3, 0.05 * near);
+      const f = this.muffle.frequency, t = this.ctx.currentTime;
+      f.cancelScheduledValues(t);
+      f.setValueAtTime(f.value, t);
+      f.setTargetAtTime(500, t + 0.05, 0.03);
+      f.setTargetAtTime(20000, t + 0.6 + near, 1.2);
+    }
+  }
 
   suspend() { this.ctx?.suspend?.(); }
 

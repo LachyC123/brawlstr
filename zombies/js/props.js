@@ -286,3 +286,15 @@ export function workbench() {
   g.box(3, 6, 3, 10, 11, 9, noisy(0x39452c, 0.2));                   // ammo tin
   return g;
 }
+
+export function fuelCan() {
+  const g = new VoxelGrid(7, 9, 4);
+  g.box(0, 0, 0, 7, 7, 4, noisy(0x8e1a12, 0.2));
+  g.box(1, 2, 0, 6, 5, 4, noisy(0x74140e, 0.2));       // pressed panel
+  g.box(4, 7, 1, 6, 8, 3, 0x1c1c1c);                   // cap
+  g.box(0, 7, 1, 4, 9, 3, -1);
+  g.box(0, 8, 1, 4, 9, 3, noisy(0x8e1a12, 0.2));       // handle
+  g.box(0, 7, 1, 1, 8, 3, noisy(0x8e1a12, 0.2));
+  g.box(2, 3, 3, 5, 4, 4, 0xc9b34a);                   // hazard label
+  return g;
+}

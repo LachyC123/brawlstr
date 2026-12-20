@@ -436,6 +436,7 @@ export class Zombie {
           tmpA.set(w.center.x, 1.4, w.center.z);
           game.fx.burst(tmpA, tmpB.copy(w.normal).multiplyScalar(this.side), 0x543a22, 14, 3, 0.06);
           game.audio.plank(tmpA);
+          if (dist < 7) game.bodycam.glitch = Math.max(game.bodycam.glitch, 0.4);
         }
         break;
       }

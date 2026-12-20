@@ -455,6 +455,15 @@ export class World {
       this.scene.add(glow);
       this.bulbs.push({ light, glow, power, flicker });
     }
+
+    // the television comes on with the power and shows nothing but snow
+    this.tvLight = new THREE.PointLight(0x9fb4e8, 0, 5.5, 1.8);
+    this.tvLight.position.set(-1.2, 0.85, 4.05);
+    this.scene.add(this.tvLight);
+    this.tvScreen = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.012), new THREE.MeshBasicMaterial({ color: 0x050607 }));
+    this.tvScreen.position.set(-1.2, 0.8, 4.6 - 0.283);
+    this.scene.add(this.tvScreen);
+    this.shock = 0;
   }
 
   setPower(on) { this.power = on; }
@@ -462,8 +471,13 @@ export class World {
   update(dt) {
     this.time += dt;
     const t = this.time;
+    this.shock -= dt;
+    const snow = this.power ? 0.25 + Math.random() * 0.75 : 0;
+    this.tvLight.intensity = snow * 1.6;
+    this.tvScreen.material.color.setRGB(0.02 + snow * 0.4, 0.02 + snow * 0.45, 0.03 + snow * 0.55);
     for (const b of this.bulbs) {
       let k = this.power ? 1 : 0;
+      if (this.shock > 0 && Math.random() < 0.55) k *= 0.15;     // a blast rattles the wiring
       if (b.flicker && k) {
         k *= Math.sin(t * 37) * Math.sin(t * 5.3) > 0.55 ? 0.15 : 1;
         k *= Math.sin(t * 0.7) > 0.86 ? 0 : 1;

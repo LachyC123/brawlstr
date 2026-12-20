@@ -112,6 +112,10 @@ export class Bodycam {
         depthWrite: false,
       }),
     ));
+    this.scale = 1;           // internal resolution steps down if the machine cannot keep up
+    this.avgDt = 1 / 60;
+    this.slowT = 0;
+    this.fastT = 0;
     this.exposure = 1;
     this.exposureTarget = 1;
     this.flash = 0;
@@ -120,8 +124,9 @@ export class Bodycam {
   }
 
   resize(w, h) {
+    this.w = w; this.h = h;
     const aspect = w / h;
-    const ih = Math.min(INTERNAL_HEIGHT, h);
+    const ih = Math.round(Math.min(INTERNAL_HEIGHT, h) * this.scale);
     const iw = Math.round(ih * aspect);
     this.target.setSize(iw, ih);
     this.uniforms.uRes.value.set(iw, ih);
@@ -130,6 +135,11 @@ export class Bodycam {
 
   // The sensor adapts slowly, so stepping from dark to a lit wall blows out for a moment.
   update(dt, time) {
+    this.avgDt += (dt - this.avgDt) * 0.05;
+    this.slowT = this.avgDt > 1 / 42 ? this.slowT + dt : 0;
+    this.fastT = this.avgDt < 1 / 57 ? this.fastT + dt : 0;
+    if (this.slowT > 2.5 && this.scale > 0.55) { this.scale = Math.max(0.55, this.scale - 0.15); this.slowT = 0; this.resize(this.w, this.h); }
+    else if (this.fastT > 12 && this.scale < 1) { this.scale = Math.min(1, this.scale + 0.15); this.fastT = 0; this.resize(this.w, this.h); }
     this.exposure += (this.exposureTarget - this.exposure) * (1 - Math.exp(-dt * 1.6));
     this.flash *= Math.exp(-dt * 16);
     this.glitch *= Math.exp(-dt * 3.5);

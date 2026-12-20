@@ -323,6 +323,11 @@ export class Player {
     this.reloadTotal = def.reload * (this.perks.has('twitch') ? 0.5 : 1);
     this.reloading = this.reloadTotal;
     this.game.audio.reload(this.reloadTotal);
+    if (def.mag > 8) {                                   // the empty magazine hits the floor
+      this.camera.updateMatrixWorld(true);
+      this.mount.localToWorld(tmpA.set(0, -0.08, -0.05));
+      this.game.fx.burst(tmpA, DOWN, 0x141416, 1, 0.5, 0.05);
+    }
   }
 
   stab() {
@@ -371,6 +376,7 @@ export class Player {
     bodycam.exposure = Math.max(bodycam.exposureTarget * 0.3, bodycam.exposure * (1 - power * (inside ? 0.5 : 0.22)));
     bodycam.glitch = Math.max(bodycam.glitch, 0.12 + def.kick * 0.6 + power * 0.18 * room);
     game.audio.shot(def, inside);
+    if (inside) game.world.shock = 0.1 + power * 0.25;
 
     this.camera.updateMatrixWorld(true);
     const origin = this.mount.localToWorld(tmpA.copy(slot.model.userData.muzzle));

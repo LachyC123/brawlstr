@@ -95,6 +95,7 @@ export class Game {
     this.setupPerks();
     this.setupCrate();
     this.setupBench();
+    this.setupCans();
     this.dressScene();
     this.nav.rebuild();
     this.nav.compute(this.player.pos.x, this.player.pos.z);
@@ -431,6 +432,10 @@ export class Game {
       const res = z.hit(part, zh.point, dir, def, this.damageScale());
       this.award(res, wasDead);
       this.targetsDirty = true;
+      for (let i = 0; i < 2; i++) {                        // red mist hangs where the round went in
+        this.fx.puff(zh.point, -dir.x * 0.5 + (Math.random() - 0.5) * 0.8, 0.2 + Math.random() * 0.5, -dir.z * 0.5 + (Math.random() - 0.5) * 0.8,
+          0.16, 0.004, 0.004, 0.3 + Math.random() * 0.4, 0.04, 0.2 + Math.random() * 0.12, 0.3, 3, 0.25);
+      }
       // spray the wall or floor behind the target
       if (Math.random() < 0.75) {
         rc.set(zh.point, dir);
@@ -451,9 +456,107 @@ export class Game {
         const col = wh.object.geometry.attributes.color, i = wh.face.a;
         chip = new THREE.Color(col.getX(i), col.getY(i), col.getZ(i)).getHex();
       }
+      if (wh.object.userData.can) { this.explode(wh.object.userData.can); return; }
       if (!wh.object.userData.dynamic) this.fx.decal(wh.point, n, 0.05 + Math.random() * 0.05, 0x060606);
       this.fx.burst(wh.point.addScaledVector(n, 0.02), n, chip, 9, 2.6, 0.035);
+      // a puff of plaster dust, and now and then the round sparks off something hard
+      for (let i = 0; i < 3; i++) {
+        this.fx.puff(wh.point, n.x * (0.4 + Math.random()) + (Math.random() - 0.5) * 0.5, n.y * 0.6 + Math.random() * 0.5, n.z * (0.4 + Math.random()) + (Math.random() - 0.5) * 0.5,
+          0.05, 0.048, 0.044, 0.5 + Math.random() * 0.7, 0.03, 0.14 + Math.random() * 0.1, 0.1, 3, 1);
+      }
+      if (Math.random() < 0.3) this.fx.sparks(wh.point, n, 5, 1, 0.7, 0.3);
     }
+  }
+
+  // ---- fuel cans --------------------------------------------------------
+
+  setupCans() {
+    const grid = props.fuelCan();
+    this.cans = [];
+    this.boom = new THREE.PointLight(0xff8a30, 0, 22, 1.4);
+    this.scene.add(this.boom);
+    this.fuse = [];
+    for (const [x, z, rot] of [[-9.5, 3.5, 0], [3.4, 8.6, 1], [10.5, -8.5, 2], [-6, -9.5, 1], [9, 7, 0], [-12, -3, 3]]) {
+      if (this.world.solidAt(x, z)) continue;
+      const mesh = this.world.voxel(grid, x, 0, z, rot, { collide: false, hit: false });
+      const can = { mesh, pos: new THREE.Vector3(x, 0.25, z), alive: false };
+      mesh.userData.can = can;
+      mesh.visible = false;
+      this.cans.push(can);
+    }
+    this.restockCans();
+  }
+
+  restockCans() {
+    for (const c of this.cans) {
+      if (c.alive) continue;
+      c.alive = true;
+      c.mesh.visible = true;
+      this.world.meshes.push(c.mesh);
+    }
+  }
+
+  explode(can) {
+    if (!can.alive) return;
+    can.alive = false;
+    can.mesh.visible = false;
+    const i = this.world.meshes.indexOf(can.mesh);
+    if (i >= 0) this.world.meshes.splice(i, 1);
+    const pos = can.pos, fx = this.fx, pl = this.player;
+    const RANGE = 4.6;
+
+    for (const z of this.zombies) {
+      if (z.removed) continue;
+      const d = Math.hypot(z.pos.x - pos.x, z.pos.z - pos.z);
+      if (d > RANGE) continue;
+      const f = 1 - d / RANGE;
+      const dir = new THREE.Vector3(z.pos.x - pos.x, 0, z.pos.z - pos.z).normalize().setY(0.5).normalize();
+      const torso = z.parts.find((p) => p.kind === 'torso');
+      const wasDead = z.dead;
+      if (torso && torso.alive) {
+        torso.mesh.getWorldPosition(tmpB).addScaledVector(dir, -0.1);
+        this.award(z.hit(torso, tmpB, dir, { carve: 2 + f * 2.2, damage: 250 + 2600 * f * f, gib: 1 }, 1), wasDead);
+      }
+      for (const p of z.parts) if (p.alive && p.kind !== 'torso' && !p.parent && Math.random() < f * 1.1) z.sever(p, dir);
+    }
+    this.targetsDirty = true;
+
+    const pd = Math.hypot(pl.pos.x - pos.x, pl.pos.z - pos.z);
+    const near = Math.max(0, 1 - pd / 12);
+    if (pd < 4 && this.clear(pos, pl.pos)) pl.hurt(75 * (1 - pd / 4), pos);
+    pl.shake += 0.35 * near;
+    pl.punch = Math.min(9, pl.punch + 8 * near);
+    pl.roll += (Math.random() - 0.5) * 0.15 * near;
+    this.bodycam.flash = Math.max(this.bodycam.flash, 1.5 * near);
+    this.bodycam.uniforms.uBand.value.set(0, 1);
+    tmpA.copy(pos).project(this.camera);
+    if (tmpA.z < 1) this.bodycam.uniforms.uFlashPos.value.set(tmpA.x * 0.5 + 0.5, tmpA.y * 0.5 + 0.5);
+    this.bodycam.uniforms.uFlashCol.value.setRGB(1, 0.55, 0.22);
+    this.bodycam.glitch = Math.max(this.bodycam.glitch, near);
+    this.bodycam.exposure *= 1 - 0.6 * near;
+    this.world.shock = 0.8;
+    this.boom.position.set(pos.x, 1.1, pos.z);
+    this.boom.intensity = 900;
+    this.audio.explosion(pos, pd);
+
+    fx.glowCol.setRGB(1, 0.55, 0.22);
+    fx.burst(pos, UP, 0x8e1a12, 14, 7, 0.05);
+    fx.burst(pos, UP, 0x2a2118, 34, 6, 0.06);
+    fx.sparks(pos, UP, 40, 1, 0.6, 0.2);
+    for (let k = 0; k < 30; k++) {                       // fireball
+      const a = Math.random() * 6.283, s = Math.random() * 4.5, heat = 0.5 + Math.random();
+      fx.puff(pos, Math.cos(a) * s, 1 + Math.random() * 5, Math.sin(a) * s, 2.6 * heat, 1.1 * heat, 0.22 * heat, 0.25 + Math.random() * 0.5, 0.2, 0.5 + Math.random() * 0.5, 2, 2.5, 0);
+    }
+    for (let k = 0; k < 26; k++) {                       // smoke column
+      const a = Math.random() * 6.283, s = Math.random() * 2.2, v = 0.035 + Math.random() * 0.04;
+      fx.puff(pos, Math.cos(a) * s, 1.5 + Math.random() * 3.5, Math.sin(a) * s, v, v, v, 2.5 + Math.random() * 3, 0.2, 0.6 + Math.random() * 0.6, 0.5, 1.2, 1);
+    }
+    fx.decal(tmpA.set(pos.x, 0, pos.z), UP, 2.2, 0x040404);
+    for (let k = 0; k < 5; k++) fx.decal(tmpA.set(pos.x + (Math.random() - 0.5) * 3, 0, pos.z + (Math.random() - 0.5) * 3), UP, 0.3 + Math.random() * 0.6, 0x050505);
+
+    // anything else nearby cooks off a moment later
+    for (const c of this.cans) if (c.alive && c.pos.distanceTo(pos) < 5) this.fuse.push({ can: c, t: 0.18 + Math.random() * 0.2 });
+    this.say('UNIT 7: Fuel can went up. That works.', 'can', 1.2);
   }
 
   knife(origin, dir) {
@@ -541,6 +644,13 @@ export class Game {
     this.spawnTimer = 1.5;
     this.fogTarget = this.special ? 0.085 : 0.045;
     this.hud.round(r);
+    if (r > 1 && r % 3 === 1) this.restockCans();
+    if (this.special && this.world.power) {                // the generator never survives these
+      this.world.setPower(false);
+      this.world.shock = 0;
+      this.audio.deny();
+      this.say('UNIT 7: Lights just went. Generator is down again.', null, 2);
+    }
     this.hud.message(this.special ? 'SOMETHING ELSE IS OUT THERE' : `ROUND ${r}`, 3.5);
     if (this.special) this.say('UNIT 7: That is not a person. That is NOT a person.', 'stalker', 4);
     this.audio.sting();
@@ -587,6 +697,13 @@ export class Game {
     this.time += dt;
     this.player.update(dt);
     this.world.update(dt);
+    this.audio.setStatic(this.world.power);
+    if (this.boom.intensity > 0.5) this.boom.intensity *= Math.exp(-dt * 9); else this.boom.intensity = 0;
+    for (let i = this.fuse.length - 1; i >= 0; i--) {
+      if ((this.fuse[i].t -= dt) > 0) continue;
+      this.explode(this.fuse[i].can);
+      this.fuse.splice(i, 1);
+    }
     this.weather.update(dt, this.player.pos);
     this.scene.fog.density += (this.fogTarget - this.scene.fog.density) * (1 - Math.exp(-dt * 0.5));
 
