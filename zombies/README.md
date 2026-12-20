@@ -8,7 +8,37 @@ Run it from this folder with any static server, for example:
 
 then open http://localhost:8000.
 
-Controls: WASD move, Shift run, mouse aim, click fire, R reload, F weapon light, Esc pause.
+## Controls
 
-Status: feel prototype (farmhouse, bodycam camera and shader, pistol, voxel debris).
-Next: voxel zombies and gore, then rounds, points, barricades, weapon crate and perks.
+| Key | Action |
+|---|---|
+| WASD / Shift | Move / run |
+| Mouse / click | Aim / fire |
+| R | Reload, or check ammunition |
+| Q, 1, 2 | Swap weapon |
+| V | Knife |
+| E | Use or buy; hold at a window to board it up |
+| F | Weapon light |
+| Esc | Pause |
+
+## How it plays
+
+Endless rounds in a farmhouse at night. Zombies claw up out of the yard, tear the
+boards off the windows and climb in. Hits and kills earn points, which pay for:
+
+- clearing blocked doors to reach the rest of the house and the yard
+- weapons hanging on the walls, and ammunition for them
+- the evidence locker, which hands out a random weapon and moves after a few uses
+- injector cabinets (perks), once the generator in the utility room is running
+
+Zombies are jointed voxel bodies with flesh and bone under the surface: bullets
+carve holes, limbs come off, and a zombie that loses a leg keeps crawling.
+
+## Code map
+
+- `js/main.js` — renderer, HUD, main loop
+- `js/game.js` — rounds, points, shooting, everything you can buy
+- `js/player.js`, `js/weapons.js` — controller, weapon stats and voxel models
+- `js/zombie.js`, `js/nav.js` — voxel zombies, damage, behaviour, pathfinding
+- `js/world.js`, `js/props.js`, `js/voxel.js` — farmhouse, furniture, voxel mesher
+- `js/fx.js`, `js/bodycam.js`, `js/audio.js` — gore, camera shader, synthesised sound

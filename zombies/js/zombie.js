@@ -387,7 +387,7 @@ export class Zombie {
           if (n.ok) { moveX = n.x - this.pos.x; moveZ = n.z - this.pos.z; } else { moveX = dx; moveZ = dz; }
         }
         moving = true;
-        if (near && dist < (this.crawl ? 0.95 : 1.05) && this.attackCool <= 0) { this.state = 'attack'; this.t = 0; }
+        if (near && dist < (this.crawl ? 1.05 : 1.15) && this.attackCool <= 0) { this.state = 'attack'; this.t = 0; }
         break;
       }
       case 'toWindow': {
@@ -426,7 +426,7 @@ export class Zombie {
         this.faceTo(dx, dz, dt);
         if (this.t > 0.42 && !this.struck) {
           this.struck = true;
-          if (dist < 1.4 && game.nav.distAt(this.pos.x, this.pos.z) <= 4) player.hurt(this.damage, this.pos);
+          if (dist < 1.5 && game.nav.distAt(this.pos.x, this.pos.z) <= 4) player.hurt(this.damage, this.pos);
         }
         if (this.t > 0.8) {
           this.struck = false;
@@ -449,7 +449,7 @@ export class Zombie {
     }
     if (this.state !== 'climb' && this.state !== 'spawn') {
       // keep off the player and out of the furniture
-      if (dist < 0.62 && dist > 0.001) { this.pos.x -= (dx / dist) * (0.62 - dist); this.pos.z -= (dz / dist) * (0.62 - dist); }
+      if (dist < 0.8 && dist > 0.001) { this.pos.x -= (dx / dist) * (0.8 - dist); this.pos.z -= (dz / dist) * (0.8 - dist); }
       game.world.resolve(this.pos, RADIUS, false);
     }
     this.root.position.set(this.pos.x, 0, this.pos.z);
